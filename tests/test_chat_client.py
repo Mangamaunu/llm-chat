@@ -267,6 +267,47 @@ def test_keyboard_interrupt_is_not_retried():
     assert client.conversation.messages == []
 
 
+# ---- tokens of an interrupted reply are still counted ----
+
+def test_ctrl_c_mid_reply_records_tokens_already_used():
+    # Like Anthropic: input tokens arrive before the text (message_start).
+    client = FakeClient(Reply(["Hel"], input_tokens=50, error=KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        chat(client, "hi")
+    mu = client.usage.by_model[FAKE_MODEL]
+    assert (mu.requests, mu.input_tokens) == (1, 50)
+    assert client.conversation.messages == []
+
+
+def test_closing_the_stream_early_records_tokens_already_used():
+    client = FakeClient(Reply(["a", "b", "c"], input_tokens=50))
+    stream = client.stream_chat("hi")
+    next(stream)
+    stream.close()
+    mu = client.usage.by_model[FAKE_MODEL]
+    assert (mu.requests, mu.input_tokens) == (1, 50)
+    assert client.conversation.messages == []
+
+
+def test_ctrl_c_before_any_token_count_records_nothing():
+    # Like OpenAI: the counts come only at the end, so nothing is known yet.
+    client = FakeClient(Reply(["Hel"], input_tokens=50, usage_at_end=True, error=KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        chat(client, "hi")
+    assert client.usage.by_model == {}
+
+
+def test_ctrl_c_during_retry_wait_does_not_count_the_attempt_twice():
+    def interrupted_sleep(delay):
+        raise KeyboardInterrupt
+
+    client = FakeClient(Reply([], input_tokens=50, error=ServerError("down")), "never used", sleep=interrupted_sleep)
+    with pytest.raises(KeyboardInterrupt):
+        chat(client, "hi")
+    mu = client.usage.by_model[FAKE_MODEL]
+    assert (mu.requests, mu.input_tokens) == (1, 50)
+
+
 def test_can_chat_again_after_a_failure():
     client = FakeClient(BadRequest("bad"), "ok")
     with pytest.raises(BadRequest):

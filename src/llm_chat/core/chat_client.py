@@ -45,9 +45,7 @@ class ChatClient(ABC):
                     yield from self._stream_once(usage, reply_parts)
                     break
                 except Exception as exc:
-                    if usage.input_tokens or usage.output_tokens:
-                        # The attempt used tokens (and may be billed) even though it didn't finish.
-                        self.usage.record(usage)
+                    self._record_unfinished(usage)
                     # Once text has been shown, a retry would print the reply twice.
                     if reply_parts or attempt >= self.max_retries or not is_retryable(exc):
                         raise
@@ -58,6 +56,14 @@ class ChatClient(ABC):
                         self.on_retry(attempt, delay, exc)
 
                     self.sleep(delay)
+                except BaseException:
+                    # Ctrl+C (KeyboardInterrupt) or the caller closed the stream (GeneratorExit)
+                    # in the middle of a reply. These aren't Exceptions, so the handler above
+                    # doesn't see them, but the tokens used so far are billed all the same.
+                    # An interrupt during the retry wait isn't caught here: that attempt
+                    # was already recorded above.
+                    self._record_unfinished(usage)
+                    raise
         except BaseException:
             self.conversation.drop_last_user()
             raise
@@ -70,6 +76,12 @@ class ChatClient(ABC):
             # Anthropic rejects empty assistant messages; drop the whole turn.
             self.conversation.drop_last_user()
             self.last_trimmed = 0
+
+    def _record_unfinished(self, usage: RequestUsage) -> None:
+        """Record an attempt that didn't finish, if the API already reported tokens for it."""
+        if usage.input_tokens or usage.output_tokens:
+            # The attempt used tokens (and may be billed) even though it didn't finish.
+            self.usage.record(usage)
 
     @abstractmethod
     def _stream_once(self, usage: RequestUsage, reply_parts: list[str]):

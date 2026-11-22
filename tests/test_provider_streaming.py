@@ -345,3 +345,11 @@ def test_openai_does_not_send_cache_control(openai_client):
     stub = use_stub(openai_client, StubCreate(chunk("ok"), chunk(usage=o_usage(5, 1))))
     collect(openai_client)
     assert "cache_control" not in stub.calls[0]
+
+
+def test_anthropic_ctrl_c_mid_stream_records_tokens_from_message_start(anthropic_client):
+    use_stub(anthropic_client, StubCreate(message_start(input_tokens=10), text_delta("Hel"), KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        collect(anthropic_client)
+    mu = anthropic_client.usage.by_model["m"]
+    assert (mu.requests, mu.input_tokens, mu.output_tokens) == (1, 10, 1)
