@@ -215,6 +215,15 @@ def test_unexpected_error_does_not_repeat_previous_usage_line(monkeypatch, capsy
     assert out.count("[fake-model: 7 in / 1 out") == 1
 
 
+def test_cost_includes_tokens_of_an_interrupted_reply(monkeypatch, capsys):
+    client = FakeClient(Reply(["Hel"], input_tokens=50, error=KeyboardInterrupt()))
+    run(monkeypatch, client, ["hi", "/cost"])
+    out = capsys.readouterr().out
+    assert "[interrupted]" in out
+    assert "Session cost (1 requests)" in out
+    assert "No API requests yet" not in out
+
+
 def test_interrupt_does_not_repeat_previous_usage_line(monkeypatch, capsys):
     client = FakeClient(Reply(input_tokens=7, output_tokens=1), Reply(["Hel"], error=KeyboardInterrupt()))
     run(monkeypatch, client, ["first", "second"])

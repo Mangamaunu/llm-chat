@@ -214,6 +214,13 @@ After each reply the app prints the input and output tokens and the cost, for ex
 `[claude-opus-5-5: 1204 in / 310 out, $0.011016]`. `/cost` shows session totals,
 including prompt-cache reads and writes and the money saved by caching.
 
+`/cost` also counts requests that didn't finish (an error, a retry, or Ctrl+C
+during a reply), as far as the API had reported their tokens. Anthropic reports
+the input tokens when the reply starts, so they are counted; the output tokens
+are reported only at the end, so the text generated before Ctrl+C is not.
+OpenAI and Ollama report all counts only at the end, so an interrupted request
+there is not counted at all.
+
 ### Prompt caching
 
 Each request sends the whole conversation again. To avoid paying the full price
