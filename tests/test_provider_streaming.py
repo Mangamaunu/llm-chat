@@ -353,3 +353,25 @@ def test_anthropic_ctrl_c_mid_stream_records_tokens_from_message_start(anthropic
         collect(anthropic_client)
     mu = anthropic_client.usage.by_model["m"]
     assert (mu.requests, mu.input_tokens, mu.output_tokens) == (1, 10, 1)
+
+
+# ---- temperature ----
+
+def test_openai_sends_temperature_when_set(openai_client):
+    stub = use_stub(openai_client, StubCreate(chunk("ok"), chunk(usage=o_usage(5, 1))))
+    openai_client.temperature = 0.0
+    collect(openai_client)
+    assert stub.calls[0]["temperature"] == 0.0
+
+
+def test_openai_omits_temperature_by_default(openai_client):
+    stub = use_stub(openai_client, StubCreate(chunk("ok"), chunk(usage=o_usage(5, 1))))
+    collect(openai_client)
+    assert "temperature" not in stub.calls[0]
+
+
+def test_anthropic_never_sends_temperature(anthropic_client):
+    stub = use_stub(anthropic_client, StubCreate(message_start(), text_delta("ok"), message_delta(1)))
+    collect(anthropic_client)
+    assert "temperature" not in stub.calls[0]
+    assert anthropic_client.supports_temperature is False

@@ -117,6 +117,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", help="model to use instead of the client's default")
     parser.add_argument("--max-tokens", type=int, metavar="N", help="maximum length of a reply in tokens (default: 4096)")
     parser.add_argument("--max-history-tokens", type=int, default=None, metavar="N", help="trim old messages when history exceeds N tokens")
+    parser.add_argument("--temperature", type=float, metavar="T", help="sampling temperature, 0-2 (openai client only; current Claude models reject it)")
 
     args = parser.parse_args(argv)
 
@@ -125,6 +126,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     if args.max_history_tokens is not None and args.max_history_tokens <= 0:
         parser.error("--max-history-tokens must be positive")
+
+    if args.temperature is not None:
+        if not 0 <= args.temperature <= 2:
+            parser.error("--temperature must be between 0 and 2")
+        if args.client == "anthropic":
+            parser.error("--temperature is not supported by --client anthropic (current Claude models reject sampling parameters)")
 
     return args
 
@@ -136,6 +143,9 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.max_tokens:
         client.max_tokens = args.max_tokens
+
+    if args.temperature is not None:
+        client.temperature = args.temperature
 
     if args.max_history_tokens:
         client.conversation.max_history_tokens = args.max_history_tokens

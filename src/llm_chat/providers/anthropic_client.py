@@ -22,6 +22,9 @@ _ANTHROPIC_STOP_REASONS = {
 
 
 class AnthropicClient(ChatClient):
+    # Current Claude models reject sampling parameters with a 400.
+    supports_temperature = False
+
     def __init__(self, api_key: str, model: str, **kwargs):
         super().__init__(**kwargs)
         self._client = Anthropic(api_key=api_key, max_retries=0)

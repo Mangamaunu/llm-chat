@@ -97,6 +97,7 @@ llm-chat --client openai --model gpt-5.4-mini
 | `--model MODEL` | Model to use instead of the client's default |
 | `--max-tokens N` | Maximum length of a reply in tokens (default: 4096) |
 | `--max-history-tokens N` | Trim old messages when the history exceeds N tokens (default: no limit) |
+| `--temperature T` | Sampling temperature from 0 to 2 (default: the server's own). `openai` client only, see [Temperature](#temperature) |
 | `-h`, `--help` | Show help |
 
 ## Chat commands
@@ -111,6 +112,9 @@ Type these instead of a message:
 | `/system off` | Remove the system prompt |
 | `/model` | Show the current model |
 | `/model <name>` | Switch model for the next requests |
+| `/temperature` | Show the current temperature |
+| `/temperature <0-2>` | Set the temperature for the next requests (`openai` client only) |
+| `/temperature off` | Go back to the server's default temperature |
 | `/reset` | Clear the conversation history (the system prompt is kept) |
 | `/cost` | Show token usage and cost for this session, per model |
 | `/exit`, `/quit`, `/q` | Quit (Ctrl+D also works) |
@@ -166,6 +170,26 @@ When the model stops early, the app says why (on stderr):
 The OpenAI API calls the limit `max_completion_tokens`, while Ollama expects
 the older `max_tokens`. The app sends `max_tokens` when `OPENAI_BASE_URL`
 points at `localhost`, `127.0.0.1` or `::1`, and `max_completion_tokens` everywhere else.
+
+### Temperature
+
+Temperature controls how random the replies are: `0` almost always picks the
+most likely next token, so the same question gets nearly the same answer, and
+higher values give more varied answers (see the [experiment](#temperature-1)).
+
+```bash
+llm-chat --client openai --temperature 0     # consistent answers
+llm-chat --client openai --temperature 1.2   # more varied answers
+```
+
+Without `--temperature` the app sends no temperature at all, so the server's
+default applies (usually 0.8 for Ollama, 1 for OpenAI). `/temperature` changes it
+during a chat.
+
+It only works with `--client openai`. Current Claude models, including the
+default `claude-opus-5-5`, reject sampling parameters with an error, so
+`--temperature` with `--client anthropic` stops at startup, and `/temperature`
+refuses to set a value there.
 
 ### Retries
 
