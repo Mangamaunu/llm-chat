@@ -8,6 +8,9 @@ from .usage import RequestUsage, UsageTracker
 
 
 class ChatClient(ABC):
+    # False for APIs that reject a temperature; /temperature checks it.
+    supports_temperature = True
+
     def __init__(
         self,
         max_retries: int = 5,
@@ -20,6 +23,7 @@ class ChatClient(ABC):
     ):
         self.model: str | None = None
         self.max_tokens = 4096
+        self.temperature: float | None = None
         self.conversation = conversation if conversation is not None else Conversation()
         self.usage = usage if usage is not None else UsageTracker()
         self.last_usage: RequestUsage | None = None

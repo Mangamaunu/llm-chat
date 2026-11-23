@@ -611,3 +611,41 @@ def test_speed_is_na_when_reply_ends_with_first_text(monkeypatch, capsys):
     client = FakeClient(Reply(["Hello"], output_tokens=100))
     run(monkeypatch, client, ["hi"])
     assert "[TTFT 0.50s, n/a, total 0.50s]" in capsys.readouterr().err
+
+
+# ---- --temperature ----
+
+def test_temperature_default_is_none():
+    assert cli.parse_args([]).temperature is None
+
+
+@pytest.mark.parametrize("value", ["0", "0.7", "2"])
+def test_temperature_accepted_for_openai(value):
+    args = cli.parse_args(["--client", "openai", "--temperature", value])
+    assert args.temperature == float(value)
+
+
+@pytest.mark.parametrize("value", ["-0.1", "2.1", "abc", "nan"])
+def test_temperature_out_of_range_exits(value):
+    with pytest.raises(SystemExit) as exc:
+        cli.parse_args(["--client", "openai", "--temperature", value])
+    assert exc.value.code == 2
+
+
+def test_temperature_rejected_for_anthropic(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.parse_args(["--temperature", "0.5"])
+    assert exc.value.code == 2
+    assert "not supported by --client anthropic" in capsys.readouterr().err
+
+
+def test_temperature_option_sets_client_temperature(monkeypatch):
+    client = FakeClient()
+    run(monkeypatch, client, [], ["--client", "openai", "--temperature", "0"])
+    assert client.temperature == 0.0   # 0 is a real value, not "unset"
+
+
+def test_without_temperature_option_client_temperature_is_none(monkeypatch):
+    client = FakeClient()
+    run(monkeypatch, client, [], ["--client", "openai"])
+    assert client.temperature is None

@@ -28,11 +28,16 @@ class OpenAiClient(ChatClient):
         if conversation.system:
             messages = [{"role": "system", "content": conversation.system}, *messages]
 
+        extra = {}
+        if self.temperature is not None:
+            extra["temperature"] = self.temperature
+
         try:
             stream = self._client.chat.completions.create(
                 model=self.model,
                 messages=messages,
                 **{self._limit_param: self.max_tokens},
+                **extra,
                 stream=True,
                 stream_options={"include_usage": True},
             )

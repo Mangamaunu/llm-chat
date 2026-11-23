@@ -61,7 +61,7 @@ def _reset(ctx: Context, args: str) -> bool:
 def _help(ctx: Context, args: str) -> bool:
     unique = {c.name: c for c in COMMANDS.values()}
     for cmd in unique.values():
-        print(f"  /{cmd.name:<10} {cmd.help}")
+        print(f"  /{cmd.name:<12} {cmd.help}")
     print('\nFor a multi-line message, type """ on its own line, then the text, then """ again.')
     return True
 
@@ -73,6 +73,37 @@ def _model(ctx: Context, args: str) -> bool:
         print(f"Model set to {args}.")
     else:
         print(f"Model: {ctx.client.model}")
+    return True
+
+
+@command("temperature", "Show or set the temperature: /temperature <0-2>, or /temperature off")
+def _temperature(ctx: Context, args: str) -> bool:
+    if not args:
+        t = ctx.client.temperature
+        print(f"Temperature: {t if t is not None else 'default'}")
+        return True
+
+    if not ctx.client.supports_temperature:
+        print("This client doesn't support temperature.")
+        return True
+
+    if args == "off":
+        ctx.client.temperature = None
+        print("Temperature reset to the default.")
+        return True
+
+    try:
+        t = float(args)
+    except ValueError:
+        print("Usage: /temperature <0-2>, or /temperature off")
+        return True
+
+    if not 0 <= t <= 2:
+        print("Temperature must be between 0 and 2.")
+        return True
+
+    ctx.client.temperature = t
+    print(f"Temperature set to {t}.")
     return True
 
 

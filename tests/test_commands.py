@@ -157,3 +157,50 @@ def test_cost_shows_cache_line_when_cache_was_used(ctx, capsys):
     out = capsys.readouterr().out
     assert "cache_write: 0 tokens" in out
     assert "saved by caching: $0.9000" in out  # 1M * (1.0 - 0.1) / 1M
+
+
+# ---- /temperature ----
+
+def test_temperature_without_argument_shows_default(ctx, capsys):
+    assert dispatch(ctx, "/temperature") is True
+    assert capsys.readouterr().out == "Temperature: default\n"
+
+
+def test_temperature_sets_value(ctx, capsys):
+    assert dispatch(ctx, "/temperature 0.3") is True
+    assert ctx.client.temperature == 0.3
+    assert "Temperature set to 0.3." in capsys.readouterr().out
+
+
+def test_temperature_zero_is_kept(ctx, capsys):
+    dispatch(ctx, "/temperature 0")
+    assert ctx.client.temperature == 0.0
+    dispatch(ctx, "/temperature")
+    assert "Temperature: 0.0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("arg, message", [
+    ("5", "between 0 and 2"),
+    ("-1", "between 0 and 2"),
+    ("nan", "between 0 and 2"),
+    ("abc", "Usage: /temperature"),
+])
+def test_temperature_invalid_value_keeps_old_one(ctx, capsys, arg, message):
+    ctx.client.temperature = 0.7
+    assert dispatch(ctx, f"/temperature {arg}") is True
+    assert ctx.client.temperature == 0.7
+    assert message in capsys.readouterr().out
+
+
+def test_temperature_off_resets_to_default(ctx, capsys):
+    ctx.client.temperature = 0.7
+    dispatch(ctx, "/temperature off")
+    assert ctx.client.temperature is None
+    assert "reset to the default" in capsys.readouterr().out
+
+
+def test_temperature_refused_when_client_does_not_support_it(ctx, capsys):
+    ctx.client.supports_temperature = False
+    dispatch(ctx, "/temperature 0.5")
+    assert ctx.client.temperature is None
+    assert "doesn't support temperature" in capsys.readouterr().out
