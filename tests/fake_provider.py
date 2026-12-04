@@ -1,7 +1,7 @@
 """A Provider that needs no network: it plays back a script of replies and errors."""
 from dataclasses import dataclass, field
 
-from llm_chat.core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, Usage
+from llm_chat.core.provider import ChatRequest, Message, Stop, TextBlock, TextDelta, ToolCall, Usage
 from llm_chat.core.session import ChatSession
 from llm_chat.core.usage import ModelPricing, Price, UsageTracker
 
@@ -76,7 +76,7 @@ class FakeProvider:
         yield from item.tool_calls
         if item.usage_at_end:
             yield self._input_usage(request, item)
-        output = Message("assistant", "".join(item.chunks), tool_calls=tuple(item.tool_calls))
+        output = Message("assistant", (TextBlock("".join(item.chunks)),) + tuple(item.tool_calls))
         yield Usage(output_tokens=self.count(output) if item.output_tokens is None else item.output_tokens)
         yield Stop(item.stop_reason or ("tool_use" if item.tool_calls else "end_turn"))
 

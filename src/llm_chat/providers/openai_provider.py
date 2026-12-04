@@ -4,7 +4,8 @@ from urllib.parse import urlparse
 from openai import OpenAI, APIError, APIConnectionError, RateLimitError, APIStatusError
 
 from ..core.error import LLMError, ConnectionFailed, RateLimited, BadRequest, ServerError, retry_after
-from ..core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments
+from ..core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments, \
+    ToolResult
 
 _FINISH_REASONS = {
     "tool_calls": "tool_use",
@@ -88,22 +89,35 @@ def _tool_calls(calls: dict[int, dict]):
 
 
 def _messages(message: Message) -> list[dict]:
-    """One history message as API messages: each tool result is a message of its own."""
-    if message.tool_results:
-        return [
-            {"role": "tool", "tool_call_id": r.call_id, "content": f"Error: {r.content}" if r.is_error else r.content}
-            for r in message.tool_results
-        ]
+    """One history message as API messages.
+
+    Each tool result is a message of its own. They come before the user's text, because
+    OpenAI wants the tool answers right after the assistant message with tool_calls.
+    """
+    if message.role == "assistant":
+        return [_assistant(message)]
+    results = [_tool_message(r) for r in message.tool_results]
+    text = [{"role": "user", "content": message.text}] if message.text or not results else []
+    return results + text
+
+
+def _assistant(message: Message) -> dict:
+    """Without tool_calls when there are none: some compatible servers reject an empty list."""
+    result = {"role": "assistant", "content": message.text or None}
     if message.tool_calls:
-        return [{
-            "role": "assistant",
-            "content": message.text or None,
-            "tool_calls": [
-                {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.arguments)}}
-                for c in message.tool_calls
-            ],
-        }]
-    return [{"role": message.role, "content": message.text}]
+        result["tool_calls"] = [_call(c) for c in message.tool_calls]
+    return result
+
+
+def _call(call: ToolCall) -> dict:
+    return {"id": call.id, "type": "function",
+            "function": {"name": call.name, "arguments": json.dumps(call.arguments)}}
+
+
+def _tool_message(result: ToolResult) -> dict:
+    """OpenAI has no is_error field, so an error is marked in the text."""
+    content = f"Error: {result.content}" if result.is_error else result.content
+    return {"role": "tool", "tool_call_id": result.call_id, "content": content}
 
 
 def _tool(spec: ToolSpec) -> dict:

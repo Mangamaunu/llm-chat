@@ -352,7 +352,9 @@ provider and the `ChatSession`, and sets `session.on_retry` to print the retry n
    (the `Provider` protocol in `core/provider.py`). It sends `request.system`,
    `request.messages` and `request.tools` and yields the events above. Take the
    API key and other connection settings as constructor arguments; the model and
-   the reply limit come in each `ChatRequest`.
+   the reply limit come in each `ChatRequest`. Each `Message` holds its content
+   as blocks in order (`TextBlock`, `ToolCall`, `ToolResult`); convert them one by
+   one into the API's format.
 2. Convert the SDK's errors to the types in `core/error.py`. The retry logic
    decides what to retry from those types.
 3. Put it in `providers/`. In `cli.py`, add a factory that reads the

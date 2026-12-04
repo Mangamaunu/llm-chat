@@ -24,6 +24,13 @@ class ToolResult:
     content: str
     is_error: bool = False
 
+@dataclass(frozen=True)
+class TextBlock:
+    text: str
+
+
+ContentBlock = TextBlock | ToolCall | ToolResult
+
 
 @dataclass(frozen=True)
 class Message:
@@ -33,9 +40,44 @@ class Message:
     message with tool_calls is followed by a user message with their tool_results.
     """
     role: Literal["user", "assistant"]
-    text: str = ""
-    tool_calls: tuple[ToolCall, ...] = ()
-    tool_results: tuple[ToolResult, ...] = ()
+    content: tuple[ContentBlock, ...]
+
+    def __post_init__(self) -> None:
+        if not self.content:
+            raise ValueError ("Content is empty")
+
+        if self.role == "user":
+            if not all(isinstance(c, (TextBlock, ToolResult)) for c in self.content):
+                raise ValueError(f"When role is {self.role}, content should be TextBlock or ToolResult")
+        elif self.role == "assistant":
+            if not all(isinstance(c, (TextBlock, ToolCall)) for c in self.content):
+                raise ValueError(f"When role is {self.role}, content should be TextBlock or ToolCall")
+
+    @classmethod
+    def user(cls, text: str) -> "Message":
+        return cls("user", (TextBlock(text),))
+
+    @classmethod
+    def assistant(cls, text: str, tool_calls: Sequence[ToolCall] = ()) -> "Message":
+        """Text first, then the calls, in the order the model sent them. Blank text is left out."""
+        blocks = (TextBlock(text),) if text.strip() else ()
+        return cls("assistant", blocks + tuple(tool_calls))
+
+    @classmethod
+    def from_tool_results(cls, results: Sequence[ToolResult]) -> "Message":
+        return cls("user", tuple(results))
+
+    @property
+    def text(self) -> str:
+        return "".join(b.text for b in self.content if isinstance(b, TextBlock))
+
+    @property
+    def tool_calls(self) -> tuple[ToolCall, ...]:
+        return tuple(b for b in self.content if isinstance(b, ToolCall))
+
+    @property
+    def tool_results(self) -> tuple[ToolResult, ...]:
+        return tuple(b for b in self.content if isinstance(b, ToolResult))
 
     @property
     def starts_turn(self) -> bool:
@@ -43,10 +85,16 @@ class Message:
 
     @property
     def size(self) -> int:
-        """Characters this message takes in a request, for estimating its share of tokens."""
-        calls = sum(len(c.name) + len(json.dumps(c.arguments)) for c in self.tool_calls)
-        results = sum(len(r.content) for r in self.tool_results)
-        return len(self.text) + calls + results
+        return sum(_block_size(b) for b in self.content)
+
+def _block_size(block: ContentBlock) -> int:
+    match block:
+        case TextBlock(text=text):
+            return len(text)
+        case ToolCall(name=name, arguments=arguments):
+            return len(name) + len(json.dumps(arguments))
+        case ToolResult(content=content):
+            return len(content)
 
 
 @dataclass(frozen=True)
