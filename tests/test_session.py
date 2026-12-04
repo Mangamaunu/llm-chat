@@ -19,8 +19,8 @@ def test_turn_adds_user_and_joined_assistant_message():
     session = make_session(Reply(["Hel", "lo"]))
     chat(session, "hi")
     assert session.conversation.messages == [
-        Message("user", "hi"),
-        Message("assistant", "Hello"),
+        Message.user("hi"),
+        Message.assistant("Hello"),
     ]
 
 
@@ -29,9 +29,9 @@ def test_next_request_includes_previous_turns():
     chat(session, "q1")
     chat(session, "q2")
     assert session.provider.requests[1].messages == [
-        Message("user", "q1"),
-        Message("assistant", "first answer"),
-        Message("user", "q2"),
+        Message.user("q1"),
+        Message.assistant("first answer"),
+        Message.user("q2"),
     ]
 
 
@@ -81,7 +81,7 @@ def test_chat_continues_normally_after_empty_reply():
     session = make_session(Reply([]), "ok")
     chat(session, "q1")
     assert chat(session, "q2") == "ok"
-    assert session.provider.requests[1].messages == [Message("user", "q2")]
+    assert session.provider.requests[1].messages == [Message.user("q2")]
 
 
 def test_empty_reply_tokens_are_still_recorded():
@@ -129,13 +129,13 @@ def test_retryable_error_is_retried_then_succeeds(error):
     assert chat(session, "hi") == "ok"
     assert len(session.provider.requests) == 2
     assert len(session.provider.sleeps) == 1
-    assert session.conversation.messages[-1] == Message("assistant", "ok")
+    assert session.conversation.messages[-1] == Message.assistant("ok")
 
 
 def test_retry_resends_the_same_messages():
     session = make_session(ServerError("boom"), "ok")
     chat(session, "hi")
-    assert session.provider.requests[0].messages == session.provider.requests[1].messages == [Message("user", "hi")]
+    assert session.provider.requests[0].messages == session.provider.requests[1].messages == [Message.user("hi")]
 
 
 def test_on_retry_is_called_once_per_retry():
@@ -317,8 +317,8 @@ def test_can_chat_again_after_a_failure():
         chat(session, "q1")
     assert chat(session, "q2") == "ok"
     assert session.conversation.messages == [
-        Message("user", "q2"),
-        Message("assistant", "ok"),
+        Message.user("q2"),
+        Message.assistant("ok"),
     ]
 
 
@@ -359,7 +359,7 @@ def test_stop_reason_comes_from_the_successful_attempt():
 def test_reply_cut_at_limit_is_kept_in_history():
     session = make_session(Reply(["partial"], stop_reason="max_tokens"))
     chat(session, "hi")
-    assert session.conversation.messages[-1] == Message("assistant", "partial")
+    assert session.conversation.messages[-1] == Message.assistant("partial")
 
 
 # ---- retry waits are injectable ----
@@ -447,9 +447,9 @@ def test_tool_call_is_run_and_its_result_sent_back():
     session = make_session(tool_reply(CALL), "It is 5.", tools=[ADD])
     assert chat(session, "2+3?") == "It is 5."
     assert session.provider.requests[1].messages == [
-        Message("user", "2+3?"),
-        Message("assistant", tool_calls=(CALL,)),
-        Message("user", tool_results=(ToolResult("call_1", "5"),)),
+        Message.user("2+3?"),
+        Message.assistant("", (CALL,)),
+        Message.from_tool_results((ToolResult("call_1", "5"),)),
     ]
 
 
@@ -457,7 +457,7 @@ def test_tool_turn_is_kept_in_history():
     session = make_session(tool_reply(CALL), "It is 5.", tools=[ADD])
     chat(session, "2+3?")
     assert [m.role for m in session.conversation.messages] == ["user", "assistant", "user", "assistant"]
-    assert session.conversation.messages[-1] == Message("assistant", "It is 5.")
+    assert session.conversation.messages[-1] == Message.assistant("It is 5.")
 
 
 def test_send_yields_tool_calls_and_results_between_the_text():
@@ -469,15 +469,15 @@ def test_send_yields_tool_calls_and_results_between_the_text():
 def test_text_before_a_tool_call_is_kept_with_the_call():
     session = make_session(tool_reply(CALL, chunks=["Let me add."]), "5", tools=[ADD])
     chat(session, "2+3?")
-    assert session.conversation.messages[1] == Message("assistant", "Let me add.", tool_calls=(CALL,))
+    assert session.conversation.messages[1] == Message.assistant("Let me add.", (CALL,))
 
 
 def test_several_calls_in_one_reply_are_answered_together():
     second = ToolCall("call_2", "add", {"a": 1, "b": 1})
     session = make_session(tool_reply(CALL, second), "done", tools=[ADD])
     chat(session, "hi")
-    assert session.provider.requests[1].messages[-1] == Message(
-        "user", tool_results=(ToolResult("call_1", "5"), ToolResult("call_2", "2")))
+    assert session.provider.requests[1].messages[-1] == Message.from_tool_results(
+        (ToolResult("call_1", "5"), ToolResult("call_2", "2")))
 
 
 def test_unknown_tool_is_reported_to_the_model():

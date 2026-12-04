@@ -3,7 +3,8 @@ from anthropic import Anthropic, APIError, APIStatusError, APIConnectionError
 
 from ..core.error import LLMError, ConnectionFailed, RateLimited, BadRequest, Overloaded, ServerError, retry_after
 from ..core.provider import (
-    ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments,
+    ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments, ContentBlock, TextBlock,
+    ToolResult,
 )
 
 _USAGE_FIELDS = (
@@ -75,21 +76,20 @@ def _events(stream):
 
 
 def _message(message: Message) -> dict:
-    if message.tool_results:
-        content = [
-            {"type": "tool_result", "tool_use_id": r.call_id, "content": r.content, "is_error": r.is_error}
-            for r in message.tool_results
-        ]
-        return {"role": message.role, "content": content}
-    if message.tool_calls:
-        # The API rejects text blocks that are empty or only whitespace.
-        content = [{"type": "text", "text": message.text}] if message.text.strip() else []
-        content += [
-            {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
-            for c in message.tool_calls
-        ]
-        return {"role": message.role, "content": content}
-    return {"role": message.role, "content": message.text}
+    # A single text block is sent as a plain string, the same as before.
+    if len(message.content) == 1 and isinstance(message.content[0], TextBlock):
+        return {"role": message.role, "content": message.content[0].text}
+    return {"role": message.role, "content": [_block(b) for b in message.content]}
+
+
+def _block(block: ContentBlock) -> dict:
+    match block:
+        case TextBlock(text=text):
+            return {"type": "text", "text": text}
+        case ToolCall(id=call_id, name=name, arguments=arguments):
+            return {"type": "tool_use", "id": call_id, "name": name, "input": arguments}
+        case ToolResult(call_id=call_id, content=content, is_error=is_error):
+            return {"type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error}
 
 
 def _tool(spec: ToolSpec) -> dict:

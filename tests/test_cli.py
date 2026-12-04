@@ -185,8 +185,8 @@ def test_ctrl_c_during_reply_keeps_chat_running(monkeypatch, capsys):
     assert "[interrupted]" in out
     assert "ok\n" in out
     assert session.conversation.messages == [
-        Message("user", "second"),
-        Message("assistant", "ok"),
+        Message.user("second"),
+        Message.assistant("ok"),
     ]
 
 
@@ -206,7 +206,7 @@ def test_unexpected_error_is_shown_and_loop_continues(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "[unexpected error: ValueError('bug')]" in out
     assert "ok\n" in out
-    assert session.conversation.messages[0] == Message("user", "second")
+    assert session.conversation.messages[0] == Message.user("second")
 
 
 def test_unexpected_error_does_not_repeat_previous_usage_line(monkeypatch, capsys):

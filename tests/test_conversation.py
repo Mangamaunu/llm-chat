@@ -7,17 +7,17 @@ from llm_chat.core.provider import Message, ToolCall, ToolResult
 
 def turn(conv: Conversation, i: int, prompt_tokens: int, output_tokens: int = 0, size: int = 100) -> int:
     """One finished turn with messages of `size` characters; returns the messages dropped."""
-    conv.add(Message("user", f"q{i} ".ljust(size, "x")))
-    return conv.add_reply(Message("assistant", f"a{i} ".ljust(size, "x")), prompt_tokens, output_tokens)
+    conv.add(Message.user(f"q{i} ".ljust(size, "x")))
+    return conv.add_reply(Message.assistant(f"a{i} ".ljust(size, "x")), prompt_tokens, output_tokens)
 
 
 def tool_turn(conv: Conversation, i: int, prompt_tokens: int) -> int:
     """A turn with one tool call: 4 messages."""
     call = ToolCall(f"c{i}", "t", {})
-    conv.add(Message("user", f"q{i} ".ljust(100, "x")))
-    conv.add(Message("assistant", f"t{i}", tool_calls=(call,)))
-    conv.add(Message("user", tool_results=(ToolResult(call.id, f"r{i} ".ljust(100, "x")),)))
-    return conv.add_reply(Message("assistant", f"a{i} ".ljust(100, "x")), prompt_tokens, 0)
+    conv.add(Message.user(f"q{i} ".ljust(100, "x")))
+    conv.add(Message.assistant(f"t{i}", (call,)))
+    conv.add(Message.from_tool_results((ToolResult(call.id, f"r{i} ".ljust(100, "x")),)))
+    return conv.add_reply(Message.assistant(f"a{i} ".ljust(100, "x")), prompt_tokens, 0)
 
 
 def contents(conv: Conversation) -> list[str]:
@@ -28,18 +28,18 @@ def contents(conv: Conversation) -> list[str]:
 
 def test_add_user_and_reply():
     conv = Conversation()
-    conv.add(Message("user", "hi"))
-    assert conv.add_reply(Message("assistant", "hello"), prompt_tokens=10, output_tokens=3) == 0
-    assert conv.messages == [Message("user", "hi"), Message("assistant", "hello")]
+    conv.add(Message.user("hi"))
+    assert conv.add_reply(Message.assistant("hello"), prompt_tokens=10, output_tokens=3) == 0
+    assert conv.messages == [Message.user("hi"), Message.assistant("hello")]
     assert conv.history_tokens == 13
 
 
 def test_truncate_rolls_back_the_turn():
     conv = Conversation()
-    conv.add(Message("user", "hi"))
-    conv.add_reply(Message("assistant", "hello"), 10, 3)
-    conv.add(Message("user", "unanswered"))
-    conv.add(Message("assistant", tool_calls=(ToolCall("c", "t", {}),)))
+    conv.add(Message.user("hi"))
+    conv.add_reply(Message.assistant("hello"), 10, 3)
+    conv.add(Message.user("unanswered"))
+    conv.add(Message.assistant("", (ToolCall("c", "t", {}),)))
     conv.truncate(2)
     assert [m.text for m in conv.messages] == ["hi", "hello"]
     assert conv.history_tokens == 13
@@ -57,7 +57,7 @@ def test_reset_keeps_system_prompt():
 
 def test_each_conversation_has_its_own_list():
     a, b = Conversation(), Conversation()
-    a.add(Message("user", "hi"))
+    a.add(Message.user("hi"))
     assert b.messages == []
 
 
@@ -181,5 +181,5 @@ def test_history_always_starts_with_a_turn_after_trimming():
 
 def test_message_size_counts_tool_calls_and_results():
     call = ToolCall("c", "add", {"a": 1})
-    assert Message("assistant", "hi", tool_calls=(call,)).size == 2 + 3 + len('{"a": 1}')
-    assert Message("user", tool_results=(ToolResult("c", "12345"),)).size == 5
+    assert Message.assistant("hi", (call,)).size == 2 + 3 + len('{"a": 1}')
+    assert Message.from_tool_results((ToolResult("c", "12345"),)).size == 5

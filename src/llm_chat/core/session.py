@@ -91,7 +91,7 @@ class ChatSession:
     def send(self, content: str) -> Iterator[TextDelta | ToolCall | ToolResult]:
         """Run one turn. Yields the reply text as it arrives, and each tool call and its result."""
         start = len(self.conversation.messages)
-        self.conversation.add(Message("user", content))
+        self.conversation.add(Message.user(content))
         turn_usage: list[RequestUsage] = []
         rounds = 0
         try:
@@ -102,14 +102,14 @@ class ChatSession:
                 if rounds == self.max_tool_rounds:
                     raise ToolLoopLimit(f"the model was still calling tools after {rounds} rounds")
                 rounds += 1
-                self.conversation.add(Message("assistant", reply.text, tool_calls=tuple(reply.tool_calls)))
+                self.conversation.add(Message.assistant(reply.text, reply.tool_calls))
                 results = []
                 for call in reply.tool_calls:
                     yield call
                     result = run_tool(self.tools, call)
                     results.append(result)
                     yield result
-                self.conversation.add(Message("user", tool_results=tuple(results)))
+                self.conversation.add(Message.from_tool_results(results))
         except BaseException:
             self.conversation.truncate(start)
             raise
@@ -119,7 +119,7 @@ class ChatSession:
         if reply.text.strip():
             usage = turn_usage[-1]
             self.last_trimmed = self.conversation.add_reply(
-                Message("assistant", reply.text), usage.prompt_tokens, usage.output_tokens)
+                Message.assistant(reply.text), usage.prompt_tokens, usage.output_tokens)
         else:
             # Anthropic rejects empty assistant messages; drop the whole turn.
             self.conversation.truncate(start)

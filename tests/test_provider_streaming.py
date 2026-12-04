@@ -7,7 +7,9 @@ import openai
 import pytest
 
 from llm_chat.core.error import BadRequest, ConnectionFailed, RateLimited
-from llm_chat.core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, ToolResult, ToolSpec, Usage
+from llm_chat.core.provider import (
+    ChatRequest, Message, Stop, TextBlock, TextDelta, ToolCall, ToolResult, ToolSpec, Usage,
+)
 from llm_chat.core.session import ChatSession
 from llm_chat.core.usage import UsageTracker
 from llm_chat.providers.anthropic_provider import AnthropicProvider
@@ -101,7 +103,7 @@ def test_anthropic_streams_text_and_usage(anthropic_session):
     assert texts == ["Hel", "lo"]
     u = anthropic_session.last_usage
     assert (u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens) == (12, 7, 100, 20)
-    assert anthropic_session.conversation.messages[-1] == Message("assistant", "Hello")
+    assert anthropic_session.conversation.messages[-1] == Message.assistant("Hello")
     assert stub.calls[0]["stream"] is True
 
 
@@ -384,13 +386,13 @@ def test_anthropic_never_sends_temperature(anthropic_session):
 ADD = ToolSpec("add", "Add two numbers", {"type": "object", "properties": {"a": {"type": "number"}}})
 CALL = ToolCall("call_1", "add", {"a": 2, "b": 3})
 TOOL_TURN = [
-    Message("user", "2+3?"),
-    Message("assistant", "Adding.", tool_calls=(CALL,)),
-    Message("user", tool_results=(ToolResult("call_1", "5"), ToolResult("call_2", "bad", is_error=True))),
+    Message.user("2+3?"),
+    Message.assistant("Adding.", (CALL,)),
+    Message.from_tool_results((ToolResult("call_1", "5"), ToolResult("call_2", "bad", is_error=True))),
 ]
 
 
-def request(messages=(Message("user", "hi"),), tools=()) -> ChatRequest:
+def request(messages=(Message.user("hi"),), tools=()) -> ChatRequest:
     return ChatRequest(model="m", system="", messages=list(messages), max_tokens=100, tools=list(tools))
 
 
@@ -458,8 +460,19 @@ def test_anthropic_sends_tools_and_tool_turns():
 def test_anthropic_leaves_out_blank_text_next_to_a_tool_call():
     provider = AnthropicProvider(api_key="test")
     stub = StubCreate()
-    stream(provider, stub, request([Message("user", "q"), Message("assistant", " \n", tool_calls=(CALL,))]))
+    stream(provider, stub, request([Message.user("q"), Message.assistant(" \n", (CALL,))]))
     assert [b["type"] for b in stub.calls[0]["messages"][1]["content"]] == ["tool_use"]
+
+
+def test_anthropic_sends_results_and_text_of_one_message_in_order():
+    provider = AnthropicProvider(api_key="test")
+    stub = StubCreate()
+    results_and_text = Message("user", (ToolResult("call_1", "5"), TextBlock("Thanks.")))
+    stream(provider, stub, request([Message.user("q"), Message.assistant("", (CALL,)), results_and_text]))
+    assert stub.calls[0]["messages"][2]["content"] == [
+        {"type": "tool_result", "tool_use_id": "call_1", "content": "5", "is_error": False},
+        {"type": "text", "text": "Thanks."},
+    ]
 
 
 def test_anthropic_sends_no_tools_parameter_without_tools():
@@ -520,8 +533,28 @@ def test_openai_sends_tools_and_tool_turns():
 def test_openai_tool_call_message_without_text_has_null_content():
     provider = OpenAiProvider(base_url="http://localhost:11434/v1/", api_key="test")
     stub = StubCreate()
-    stream(provider, stub, request([Message("user", "q"), Message("assistant", tool_calls=(CALL,))]))
+    stream(provider, stub, request([Message.user("q"), Message.assistant("", (CALL,))]))
     assert stub.calls[0]["messages"][1]["content"] is None
+
+
+def test_openai_assistant_message_without_tool_calls_has_no_tool_calls_key():
+    provider = OpenAiProvider(base_url="http://localhost:11434/v1/", api_key="test")
+    stub = StubCreate()
+    stream(provider, stub, request([Message.user("q"), Message.assistant("a"), Message.user("q2")]))
+    assert stub.calls[0]["messages"][1] == {"role": "assistant", "content": "a"}
+
+
+def test_openai_sends_tool_results_before_the_text_of_the_same_message():
+    provider = OpenAiProvider(base_url="http://localhost:11434/v1/", api_key="test")
+    stub = StubCreate()
+    second = ToolCall("call_2", "add", {"a": 1, "b": 1})
+    results_and_text = Message("user", (TextBlock("Thanks."), ToolResult("call_1", "5"), ToolResult("call_2", "2")))
+    stream(provider, stub, request([Message.user("q"), Message.assistant("", (CALL, second)), results_and_text]))
+    assert stub.calls[0]["messages"][2:] == [
+        {"role": "tool", "tool_call_id": "call_1", "content": "5"},
+        {"role": "tool", "tool_call_id": "call_2", "content": "2"},
+        {"role": "user", "content": "Thanks."},
+    ]
 
 
 def test_openai_arguments_that_are_not_an_object_are_a_bad_request():
