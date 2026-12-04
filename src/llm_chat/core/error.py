@@ -35,3 +35,8 @@ def retry_after(exc: BaseException) -> float | None:
         return float(response.headers.get("retry-after"))
     except (TypeError, ValueError):
         return None
+
+
+class ToolLoopLimit(LLMError):
+    """The model kept calling tools for more rounds than ChatSession allows in one turn."""
+    retryable: bool = False

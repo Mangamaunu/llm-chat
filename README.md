@@ -5,7 +5,7 @@ generated, keeps the conversation history, retries temporary API errors, trims
 old messages when the history gets too long, and shows token usage and cost.
 
 ```
-$ llm-chat --client openai
+$ llm-chat --provider openai
 [openai: llama3.2]
 How can I help you today?
 What is TCP in one sentence?
@@ -15,19 +15,19 @@ TCP is a protocol that delivers data between programs reliably and in order.
 
 ## Supported APIs
 
-| `--client` | SDK | Works with |
+| `--provider` | SDK | Works with |
 |---|---|---|
 | `anthropic` (default) | [`anthropic`](https://github.com/anthropics/anthropic-sdk-python) Python SDK | Claude models through the Anthropic API |
 | `openai` | [`openai`](https://github.com/openai/openai-python) Python SDK | The OpenAI API, or any OpenAI-compatible server. By default it connects to a local [Ollama](https://ollama.com) server |
 
-Both clients share the same chat loop, retries, history trimming and cost
+Both APIs share the same chat loop, retries, history trimming, tool loop and cost
 tracking (see [How it works](#how-it-works)).
 
 ## Requirements
 
 - Python 3.12 or newer
-- For `--client anthropic`: an Anthropic API key
-- For `--client openai`: either Ollama running locally (free) or an OpenAI API key
+- For `--provider anthropic`: an Anthropic API key
+- For `--provider openai`: either Ollama running locally (free) or an OpenAI API key
 
 ## Installation
 
@@ -77,8 +77,8 @@ llm-chat --model claude-sonnet-5-5
 ollama pull llama3.2
 
 ollama serve                # skip if the Ollama app is already running
-llm-chat --client openai
-llm-chat --client openai --model qwen3:8b
+llm-chat --provider openai
+llm-chat --provider openai --model qwen3:8b
 ```
 
 ### OpenAI API
@@ -86,18 +86,18 @@ llm-chat --client openai --model qwen3:8b
 ```bash
 export OPENAI_BASE_URL=https://api.openai.com/v1
 export OPENAI_API_KEY=sk-...
-llm-chat --client openai --model gpt-5.4-mini
+llm-chat --provider openai --model gpt-5.4-mini
 ```
 
 ### Command-line options
 
 | Option | Description |
 |---|---|
-| `--client {anthropic,openai}` | Which API to use (default: `anthropic`) |
-| `--model MODEL` | Model to use instead of the client's default |
+| `--provider {anthropic,openai}` | Which API to use (default: `anthropic`) |
+| `--model MODEL` | Model to use instead of the provider's default |
 | `--max-tokens N` | Maximum length of a reply in tokens (default: 4096) |
 | `--max-history-tokens N` | Trim old messages when the history exceeds N tokens (default: no limit) |
-| `--temperature T` | Sampling temperature from 0 to 2 (default: the server's own). `openai` client only, see [Temperature](#temperature) |
+| `--temperature T` | Sampling temperature from 0 to 2 (default: the server's own). `openai` provider only, see [Temperature](#temperature) |
 | `-h`, `--help` | Show help |
 
 ## Chat commands
@@ -113,7 +113,7 @@ Type these instead of a message:
 | `/model` | Show the current model |
 | `/model <name>` | Switch model for the next requests |
 | `/temperature` | Show the current temperature |
-| `/temperature <0-2>` | Set the temperature for the next requests (`openai` client only) |
+| `/temperature <0-2>` | Set the temperature for the next requests (`openai` provider only) |
 | `/temperature off` | Go back to the server's default temperature |
 | `/reset` | Clear the conversation history (the system prompt is kept) |
 | `/cost` | Show token usage and cost for this session, per model |
@@ -153,6 +153,24 @@ fails, your unanswered message is removed so the history stays valid. If you
 press Ctrl+C during a reply, the reply is dropped (`[interrupted]`) and the chat
 goes on. A reply with no text is not saved, and the app prints `[empty reply]`.
 
+### Tools
+
+`ChatSession` can give the model tools (`core/tools.py`): each `Tool` has a
+`ToolSpec` (name, description, JSON Schema of the arguments) and a Python
+function. When the model calls tools, the session runs them, sends the results
+back and asks the model again, until it answers without calling a tool. One turn
+may send tool results back at most 10 times (`max_tool_rounds`); after that the
+turn fails with `[error: the model was still calling tools after 10 rounds]`.
+
+- A tool that raises, an unknown tool name or wrong arguments don't stop the
+  turn: the error goes back to the model as the tool's result, so it can try again.
+- Each call is shown on stderr, for example `[tool: add({"a": 2, "b": 3})]`, and
+  a failed one as `[tool error: ...]`.
+- Each request of the turn gets its own usage line, and each is counted in `/cost`.
+- History trimming drops whole turns, so a tool call is never separated from its result.
+
+The CLI doesn't register any tools yet; pass them to `ChatSession(tools=[...])`.
+
 ### Reply length
 
 Replies are limited to 4096 tokens; change this with `--max-tokens N`. With
@@ -178,17 +196,17 @@ most likely next token, so the same question gets nearly the same answer, and
 higher values give more varied answers (see the [experiment](#temperature-1)).
 
 ```bash
-llm-chat --client openai --temperature 0     # consistent answers
-llm-chat --client openai --temperature 1.2   # more varied answers
+llm-chat --provider openai --temperature 0     # consistent answers
+llm-chat --provider openai --temperature 1.2   # more varied answers
 ```
 
 Without `--temperature` the app sends no temperature at all, so the server's
 default applies (usually 0.8 for Ollama, 1 for OpenAI). `/temperature` changes it
 during a chat.
 
-It only works with `--client openai`. Current Claude models, including the
+It only works with `--provider openai`. Current Claude models, including the
 default `claude-opus-5-5`, reject sampling parameters with an error, so
-`--temperature` with `--client anthropic` stops at startup, and `/temperature`
+`--temperature` with `--provider anthropic` stops at startup, and `/temperature`
 refuses to set a value there.
 
 ### Retries
@@ -295,35 +313,51 @@ src/llm_chat/
   __main__.py             lets `python -m llm_chat` start the app
   pricing.toml            model prices
   core/                   provider-independent logic
-    chat_client.py        ChatClient base class: one turn, retries, usage bookkeeping
+    provider.py           the Provider interface: ChatRequest, Message, and the events
+                          TextDelta, ToolCall, Usage, Stop
+    session.py            ChatSession: turns, retries, usage bookkeeping, the tool loop
     conversation.py       Conversation: system prompt, history, history trimming
+    tools.py              Tool and running tool calls
     error.py              SDK-independent error types
     retry.py              retry decisions and backoff delays
     usage.py              token usage, loading prices, cost calculation
-  providers/              one ChatClient per API SDK
-    anthropic_client.py   Anthropic SDK client
-    openai_client.py      OpenAI SDK client (also Ollama)
+  providers/              one Provider per API SDK
+    anthropic_provider.py Anthropic SDK
+    openai_provider.py    OpenAI SDK (also Ollama)
 tests/                    unit tests (no network)
 .github/workflows/        CI: runs the tests on every push
 ```
 
+The session and the provider are joined by composition, not inheritance. A
+provider sends one request and turns the API's stream into events:
+
+| Event | Meaning |
+|---|---|
+| `TextDelta(text)` | a piece of the reply |
+| `ToolCall(id, name, arguments)` | the model asks to run a tool; sent once its arguments are complete |
+| `Usage(...)` | token counts; a field left `None` isn't reported by this event |
+| `Stop(reason)` | why the model stopped: `end_turn`, `tool_use`, `max_tokens`, `context_full` or `refusal` |
+
+It knows nothing about the history, retries, costs or tools being run: that is
+`ChatSession`'s job, which works the same with every provider.
+
 `core/` doesn't import anything from `providers/` or `cli.py`, so the chat logic
 can be reused without the terminal or a particular SDK. It prints nothing and
-reads no environment variables: `cli.py` reads the settings, passes them to the
-client's constructor and sets `client.on_retry` to print the retry notices.
+reads no environment variables: `cli.py` reads the settings, creates the
+provider and the `ChatSession`, and sets `session.on_retry` to print the retry notices.
 
 ### Adding another API
 
-1. Subclass `ChatClient` and implement `_stream_once(usage, reply_parts)`. It
-   sends `self.conversation.system` and `self.conversation.messages` and yields
-   reply text. It also appends that text to `reply_parts` and fills in the token
-   counts in `usage`. Take the API key, model and other settings as constructor
-   arguments and pass `**kwargs` on to `ChatClient.__init__`.
+1. Write a class with `supports_temperature` and a `stream(request)` method
+   (the `Provider` protocol in `core/provider.py`). It sends `request.system`,
+   `request.messages` and `request.tools` and yields the events above. Take the
+   API key and other connection settings as constructor arguments; the model and
+   the reply limit come in each `ChatRequest`.
 2. Convert the SDK's errors to the types in `core/error.py`. The retry logic
    decides what to retry from those types.
 3. Put it in `providers/`. In `cli.py`, add a factory that reads the
-   environment variables and creates the client (it gets the `--model` value or
-   `None`), and register it in `CLIENTS`.
+   environment variables and returns the provider and the model (it gets the
+   `--model` value or `None`), and register it in `PROVIDERS`.
 4. Add the SDK to `dependencies` in `pyproject.toml`, with an upper bound on
    the major version.
 
@@ -335,14 +369,15 @@ python -m pytest
 python -m pytest --cov=llm_chat --cov-report=term-missing   # with coverage
 ```
 
-The tests use `FakeClient` (`tests/fake_client.py`), a `ChatClient` that plays
-back scripted replies and errors, so no API key or network is needed. A reply
-can deliver its token counts before the text (like Anthropic) or after it (like
-OpenAI, `usage_at_end=True`). Retries don't really wait: the delays are
-recorded in `client.sleeps`. It counts tokens like a real API, about
+The tests use `FakeProvider` (`tests/fake_provider.py`), a `Provider` that plays
+back scripted replies, tool calls and errors, so no API key or network is
+needed; `make_session()` puts a `ChatSession` on it. A reply can deliver its
+token counts before the text (like Anthropic) or after it (like OpenAI,
+`usage_at_end=True`). Retries don't really wait: the delays are recorded in
+`session.provider.sleeps`. It counts tokens like a real API, about
 `chars_per_token` characters per token (4 by default; 1.5 imitates Russian
 text). The trimming rules are tested on `Conversation` directly
-(`tests/test_conversation.py`), without a client. The real clients are tested
+(`tests/test_conversation.py`), without a session. The real providers are tested
 with a stub in place of the SDK (`tests/test_provider_streaming.py`).
 
 GitHub Actions runs the tests on every push and pull request, on Python 3.12

@@ -1,13 +1,13 @@
 from dataclasses import dataclass
 from typing import Callable
 
-from .core.chat_client import ChatClient
+from .core.session import ChatSession
 
 
 @dataclass
 class Context:
     """Shared state available to every command."""
-    client: ChatClient
+    session: ChatSession
 
 
 @dataclass
@@ -52,7 +52,7 @@ def _exit(ctx: Context, args: str) -> bool:
 
 @command("reset", "Clear conversation history")
 def _reset(ctx: Context, args: str) -> bool:
-    ctx.client.conversation.reset()
+    ctx.session.reset()
     print("Conversation history cleared.")
     return True
 
@@ -69,26 +69,26 @@ def _help(ctx: Context, args: str) -> bool:
 @command("model", "Show the model, or switch to another: /model <name>")
 def _model(ctx: Context, args: str) -> bool:
     if args:
-        ctx.client.model = args
+        ctx.session.model = args
         print(f"Model set to {args}.")
     else:
-        print(f"Model: {ctx.client.model}")
+        print(f"Model: {ctx.session.model}")
     return True
 
 
 @command("temperature", "Show or set the temperature: /temperature <0-2>, or /temperature off")
 def _temperature(ctx: Context, args: str) -> bool:
     if not args:
-        t = ctx.client.temperature
+        t = ctx.session.temperature
         print(f"Temperature: {t if t is not None else 'default'}")
         return True
 
-    if not ctx.client.supports_temperature:
-        print("This client doesn't support temperature.")
+    if not ctx.session.supports_temperature:
+        print("This provider doesn't support temperature.")
         return True
 
     if args == "off":
-        ctx.client.temperature = None
+        ctx.session.temperature = None
         print("Temperature reset to the default.")
         return True
 
@@ -102,7 +102,7 @@ def _temperature(ctx: Context, args: str) -> bool:
         print("Temperature must be between 0 and 2.")
         return True
 
-    ctx.client.temperature = t
+    ctx.session.temperature = t
     print(f"Temperature set to {t}.")
     return True
 
@@ -110,13 +110,13 @@ def _temperature(ctx: Context, args: str) -> bool:
 @command("system", "Show the system prompt, set it: /system <text>, or clear it: /system off")
 def _system(ctx: Context, args: str) -> bool:
     if args == "off":
-        ctx.client.conversation.system = ""
+        ctx.session.conversation.system = ""
         print("System prompt cleared.")
     elif args:
-        ctx.client.conversation.system = args
+        ctx.session.conversation.system = args
         print("System prompt set.")
-    elif ctx.client.conversation.system:
-        print(f"System prompt:\n{ctx.client.conversation.system}")
+    elif ctx.session.conversation.system:
+        print(f"System prompt:\n{ctx.session.conversation.system}")
     else:
         print("No system prompt. Set one with /system <text>.")
     return True
@@ -124,7 +124,7 @@ def _system(ctx: Context, args: str) -> bool:
 
 @command("cost", "Show token usage and cost for this session")
 def _cost(ctx: Context, args: str) -> bool:
-    tracker = ctx.client.usage
+    tracker = ctx.session.usage
     if not tracker.by_model:
         print("No API requests yet in this session.")
         return True
