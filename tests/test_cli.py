@@ -9,6 +9,7 @@ from llm_chat.core.provider import Message, ToolCall, ToolSpec
 from llm_chat.core.session import ChatSession
 from llm_chat.core.tools import Tool
 from llm_chat.core.usage import UsageTracker
+from llm_chat.tools import BUILTIN_TOOLS
 from fake_provider import FAKE_MODEL, FAKE_PRICING, FakeProvider, Reply, tool_reply
 
 
@@ -86,6 +87,9 @@ def test_all_options():
     ["--max-history-tokens", "abc"],
     ["--max-history-tokens", "0"],
     ["--max-history-tokens", "-5"],
+    ["--max-tool-rounds", "0"],
+    ["--max-tool-rounds", "-1"],
+    ["--max-tool-rounds", "abc"],
 ])
 def test_invalid_options_exit(argv):
     with pytest.raises(SystemExit) as exc:
@@ -649,3 +653,60 @@ def test_tool_loop_limit_is_shown_as_an_error(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "[error: the model was still calling tools after 1 rounds]" in out
     assert "ok\n" in out
+
+
+# ---- built-in tools ----
+
+def test_tool_options_default():
+    args = cli.parse_args([])
+    assert (args.no_tools, args.max_tool_rounds) == (False, 10)
+
+
+def test_session_gets_the_builtin_tools(monkeypatch):
+    session = run(monkeypatch, FakeProvider(), [])
+    assert set(session.tools) == {"get_current_time", "calculate"}
+    assert tuple(session.tools.values()) == BUILTIN_TOOLS
+
+
+def test_tools_are_sent_to_the_model(monkeypatch):
+    provider = FakeProvider("hi")
+    run(monkeypatch, provider, ["hello"])
+    assert [t.name for t in provider.requests[0].tools] == ["get_current_time", "calculate"]
+
+
+def test_no_tools_option(monkeypatch):
+    provider = FakeProvider("hi")
+    session = run(monkeypatch, provider, ["hello"], ["--no-tools"])
+    assert session.tools == {}
+    assert provider.requests[0].tools == ()
+
+
+def test_max_tool_rounds_option(monkeypatch):
+    session = run(monkeypatch, FakeProvider(), [], ["--max-tool-rounds", "3"])
+    assert session.max_tool_rounds == 3
+
+
+def test_calculate_runs_in_a_turn(monkeypatch, capsys):
+    provider = FakeProvider(tool_reply(ToolCall("c1", "calculate", {"expression": "1234.5 * 678 / 9"})), "92999")
+    run(monkeypatch, provider, ["how much?"])
+    assert provider.requests[1].messages[-1].tool_results[0].content == "92999"
+    assert '[tool: calculate({"expression": "1234.5 * 678 / 9"})]' in capsys.readouterr().err
+
+
+def test_hint_when_the_model_does_not_support_tools(monkeypatch, capsys):
+    error = BadRequest("registry.ollama.ai/library/llama3:8b does not support tools")
+    run(monkeypatch, FakeProvider(error), ["hi"], ["--provider", "openai"])
+    out = capsys.readouterr().out
+    assert "does not support tools]" in out
+    assert "start with --no-tools" in out
+
+
+def test_no_hint_for_other_errors(monkeypatch, capsys):
+    run(monkeypatch, FakeProvider(BadRequest("model not found")), ["hi"])
+    assert "--no-tools" not in capsys.readouterr().out
+
+
+def test_no_hint_when_tools_are_off(monkeypatch, capsys):
+    error = BadRequest("llama3:8b does not support tools")
+    run(monkeypatch, FakeProvider(error), ["hi"], ["--provider", "openai", "--no-tools"])
+    assert "start with --no-tools" not in capsys.readouterr().out

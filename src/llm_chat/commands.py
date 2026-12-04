@@ -158,3 +158,13 @@ def _cost(ctx: Context, args: str) -> bool:
         print(f"cache_write: {num(total.cache_creation_input_tokens)} tokens, "
               f"saved by caching: ${total.cache_savings:.4f}")
     return True
+
+
+@command("tools", "Show the tools the model can use")
+def _tools(ctx: Context, args: str) -> bool:
+    if not ctx.session.tools:
+        print("No tools. (Started with --no-tools?)")
+        return True
+    for tool in ctx.session.tools.values():
+        print(f"  {tool.spec.name:<18} {tool.spec.description}")
+    return True

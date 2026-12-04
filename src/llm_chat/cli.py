@@ -12,6 +12,7 @@ from .core.provider import Provider, TextDelta, ToolCall, ToolResult
 from .core.retry import describe
 from .core.session import ChatSession
 from .core.usage import RequestUsage
+from .tools import BUILTIN_TOOLS
 
 
 ANTHROPIC_DEFAULT_MODEL = "claude-opus-5-5"
@@ -122,6 +123,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, metavar="N", help="maximum length of a reply in tokens (default: 4096)")
     parser.add_argument("--max-history-tokens", type=int, default=None, metavar="N", help="trim old messages when history exceeds N tokens")
     parser.add_argument("--temperature", type=float, metavar="T", help="sampling temperature, 0-2 (openai provider only; current Claude models reject it)")
+    parser.add_argument("--no-tools", action="store_true", help="don't give the model tools (for models without tool support)")
+    parser.add_argument("--max-tool-rounds", type=int, default=10, metavar="N", help="most tool rounds in one reply (default: %(default)s)")
 
     args = parser.parse_args(argv)
 
@@ -137,23 +140,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if args.provider == "anthropic":
             parser.error("--temperature is not supported by --provider anthropic (current Claude models reject sampling parameters)")
 
+    if args.max_tool_rounds <= 0:
+        parser.error("--max-tool-rounds must be positive")
+
     return args
 
 
 def build_session(args: argparse.Namespace, **kwargs) -> ChatSession:
-    """The session for the parsed options. kwargs go to ChatSession, after the options."""
+    """The session for the parsed options. kwargs go to ChatSession and take precedence over the options."""
     provider, model = PROVIDERS[args.provider](args.model)
-    options = {}
+    options = {
+        "conversation": Conversation(max_history_tokens=args.max_history_tokens),
+        "temperature": args.temperature,
+        "tools": () if args.no_tools else BUILTIN_TOOLS,
+        "max_tool_rounds": args.max_tool_rounds,
+    }
     if args.max_tokens:
         options["max_tokens"] = args.max_tokens
-    session = ChatSession(
-        provider,
-        model,
-        conversation=Conversation(max_history_tokens=args.max_history_tokens),
-        temperature=args.temperature,
-        **options,
-        **kwargs,
-    )
+    session = ChatSession(provider, model, **(options | kwargs))
     if session.on_retry is None:
         session.on_retry = functools.partial(_print_retry, session.max_retries)
     return session
@@ -213,6 +217,8 @@ def run_turn(session: ChatSession, line: str) -> None:
 
     except LLMError as ex:
         print(f"\n[error: {ex}]")
+        if session.tools and "does not support tools" in str(ex):
+            print("[this model can't use tools: start with --no-tools, or pick a model that supports them, such as qwen3:8b]")
         return
     except KeyboardInterrupt:
         print("\n[interrupted]")

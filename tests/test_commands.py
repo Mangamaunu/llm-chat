@@ -2,6 +2,7 @@
 import pytest
 
 from llm_chat.commands import COMMANDS, Context, dispatch
+from llm_chat.tools import BUILTIN_TOOLS
 from fake_provider import FAKE_MODEL, Reply, chat, make_session
 
 
@@ -204,3 +205,20 @@ def test_temperature_refused_when_provider_does_not_support_it(ctx, capsys):
     dispatch(ctx, "/temperature 0.5")
     assert ctx.session.temperature is None
     assert "doesn't support temperature" in capsys.readouterr().out
+
+
+def test_tools_lists_each_tool(capsys):
+    assert dispatch(Context(session=make_session(tools=BUILTIN_TOOLS)), "/tools") is True
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split()[0] for line in lines] == ["get_current_time", "calculate"]
+    assert "Evaluate an arithmetic expression" in lines[1]
+
+
+def test_tools_without_tools(ctx, capsys):
+    assert dispatch(ctx, "/tools") is True
+    assert "No tools" in capsys.readouterr().out
+
+
+def test_help_lists_tools(ctx, capsys):
+    dispatch(ctx, "/help")
+    assert "/tools" in capsys.readouterr().out
