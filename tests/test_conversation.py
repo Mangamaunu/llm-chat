@@ -1,45 +1,48 @@
-"""Conversation: history bookkeeping and trimming, without a client or fake replies."""
+"""Conversation: history bookkeeping and trimming, without a session or fake replies."""
 import pytest
 
 from llm_chat.core.conversation import Conversation
+from llm_chat.core.provider import Message, ToolCall, ToolResult
 
 
 def turn(conv: Conversation, i: int, prompt_tokens: int, output_tokens: int = 0, size: int = 100) -> int:
     """One finished turn with messages of `size` characters; returns the messages dropped."""
-    conv.add_user(f"q{i} ".ljust(size, "x"))
-    return conv.add_reply(f"a{i} ".ljust(size, "x"), prompt_tokens, output_tokens)
+    conv.add(Message("user", f"q{i} ".ljust(size, "x")))
+    return conv.add_reply(Message("assistant", f"a{i} ".ljust(size, "x")), prompt_tokens, output_tokens)
+
+
+def tool_turn(conv: Conversation, i: int, prompt_tokens: int) -> int:
+    """A turn with one tool call: 4 messages."""
+    call = ToolCall(f"c{i}", "t", {})
+    conv.add(Message("user", f"q{i} ".ljust(100, "x")))
+    conv.add(Message("assistant", f"t{i}", tool_calls=(call,)))
+    conv.add(Message("user", tool_results=(ToolResult(call.id, f"r{i} ".ljust(100, "x")),)))
+    return conv.add_reply(Message("assistant", f"a{i} ".ljust(100, "x")), prompt_tokens, 0)
 
 
 def contents(conv: Conversation) -> list[str]:
-    return [m["content"].split()[0] for m in conv.messages]
+    return [(m.text or m.tool_results[0].content).split()[0] for m in conv.messages]
 
 
 # ---- bookkeeping ----
 
 def test_add_user_and_reply():
     conv = Conversation()
-    conv.add_user("hi")
-    assert conv.add_reply("hello", prompt_tokens=10, output_tokens=3) == 0
-    assert conv.messages == [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    conv.add(Message("user", "hi"))
+    assert conv.add_reply(Message("assistant", "hello"), prompt_tokens=10, output_tokens=3) == 0
+    assert conv.messages == [Message("user", "hi"), Message("assistant", "hello")]
     assert conv.history_tokens == 13
 
 
-def test_drop_last_user_rolls_back_the_turn():
+def test_truncate_rolls_back_the_turn():
     conv = Conversation()
-    conv.add_user("hi")
-    conv.add_reply("hello", 10, 3)
-    conv.add_user("unanswered")
-    conv.drop_last_user()
-    assert [m["content"] for m in conv.messages] == ["hi", "hello"]
+    conv.add(Message("user", "hi"))
+    conv.add_reply(Message("assistant", "hello"), 10, 3)
+    conv.add(Message("user", "unanswered"))
+    conv.add(Message("assistant", tool_calls=(ToolCall("c", "t", {}),)))
+    conv.truncate(2)
+    assert [m.text for m in conv.messages] == ["hi", "hello"]
     assert conv.history_tokens == 13
-
-
-def test_drop_last_user_refuses_to_drop_a_reply():
-    conv = Conversation()
-    conv.add_user("hi")
-    conv.add_reply("hello", 10, 3)
-    with pytest.raises(AssertionError):
-        conv.drop_last_user()
 
 
 def test_reset_keeps_system_prompt():
@@ -54,7 +57,7 @@ def test_reset_keeps_system_prompt():
 
 def test_each_conversation_has_its_own_list():
     a, b = Conversation(), Conversation()
-    a.add_user("hi")
+    a.add(Message("user", "hi"))
     assert b.messages == []
 
 
@@ -130,7 +133,7 @@ def test_history_stays_valid_after_trimming():
     for i in range(20):
         turn(conv, i, 300 * (i % 5))
         assert len(conv.messages) % 2 == 0
-        assert [m["role"] for m in conv.messages] == ["user", "assistant"] * (len(conv.messages) // 2)
+        assert [m.role for m in conv.messages] == ["user", "assistant"] * (len(conv.messages) // 2)
 
 
 # ---- size of dropped messages comes from the real total (review M5) ----
@@ -151,3 +154,32 @@ def test_messages_of_different_length_are_weighted_by_length():
     turn_dropped = turn(conv, 1, 400, size=100)  # 800 chars, 0.5 tokens per char
     assert turn_dropped == 2
     assert conv.history_tokens == 100
+
+
+# ---- turns with tool calls ----
+
+def test_tool_turn_is_dropped_whole():
+    conv = Conversation(max_history_tokens=1000)
+    tool_turn(conv, 0, 10)
+    assert turn(conv, 1, 1200) == 4
+    assert contents(conv) == ["q1", "a1"]
+
+
+def test_newest_tool_turn_is_kept_whole():
+    conv = Conversation(max_history_tokens=1000)
+    turn(conv, 0, 10)
+    assert tool_turn(conv, 1, 50_000) == 2
+    assert contents(conv) == ["q1", "t1", "r1", "a1"]
+
+
+def test_history_always_starts_with_a_turn_after_trimming():
+    conv = Conversation(max_history_tokens=1000)
+    for i in range(20):
+        (tool_turn if i % 3 else turn)(conv, i, 300 * (i % 5))
+        assert conv.messages[0].starts_turn
+
+
+def test_message_size_counts_tool_calls_and_results():
+    call = ToolCall("c", "add", {"a": 1})
+    assert Message("assistant", "hi", tool_calls=(call,)).size == 2 + 3 + len('{"a": 1}')
+    assert Message("user", tool_results=(ToolResult("c", "12345"),)).size == 5

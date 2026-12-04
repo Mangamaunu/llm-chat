@@ -1,13 +1,13 @@
-"""Slash commands, run against a FakeClient."""
+"""Slash commands, run against a session on a FakeProvider."""
 import pytest
 
 from llm_chat.commands import COMMANDS, Context, dispatch
-from fake_client import FAKE_MODEL, FakeClient, Reply, chat
+from fake_provider import FAKE_MODEL, Reply, chat, make_session
 
 
 @pytest.fixture
 def ctx() -> Context:
-    return Context(client=FakeClient())
+    return Context(session=make_session())
 
 
 @pytest.mark.parametrize("line", ["/exit", "/quit", "/q"])
@@ -21,21 +21,21 @@ def test_unknown_command_keeps_running(ctx, capsys):
 
 
 def test_reset_clears_history(ctx, capsys):
-    ctx.client.queue("ok")
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue("ok")
+    chat(ctx.session, "hi")
     assert dispatch(ctx, "/reset") is True
-    assert ctx.client.conversation.messages == []
+    assert ctx.session.conversation.messages == []
     assert "cleared" in capsys.readouterr().out
 
 
 def test_system_sets_prompt_with_spaces(ctx):
     dispatch(ctx, "/system   You are a pirate.  ")
-    assert ctx.client.conversation.system == "You are a pirate."
+    assert ctx.session.conversation.system == "You are a pirate."
 
 
 def test_model_switches_model(ctx):
     assert dispatch(ctx, "/model other-model") is True
-    assert ctx.client.model == "other-model"
+    assert ctx.session.model == "other-model"
 
 
 def test_help_lists_each_command_once(ctx, capsys):
@@ -56,7 +56,7 @@ def test_help_explains_multiline_input(ctx, capsys):
 def test_model_without_argument_shows_current_model(ctx, capsys):
     assert dispatch(ctx, "/model") is True
     assert capsys.readouterr().out == "Model: fake-model\n"
-    assert ctx.client.model == "fake-model"
+    assert ctx.session.model == "fake-model"
 
 
 def test_model_with_argument_confirms(ctx, capsys):
@@ -66,20 +66,20 @@ def test_model_with_argument_confirms(ctx, capsys):
 
 def test_model_with_only_spaces_does_not_clear_the_model(ctx):
     dispatch(ctx, "/model    ")
-    assert ctx.client.model == "fake-model"
+    assert ctx.session.model == "fake-model"
 
 
 def test_system_without_argument_when_none_is_set(ctx, capsys):
     dispatch(ctx, "/system")
     assert "No system prompt" in capsys.readouterr().out
-    assert ctx.client.conversation.system == ""
+    assert ctx.session.conversation.system == ""
 
 
 def test_system_without_argument_does_not_clear_it(ctx, capsys):
-    ctx.client.conversation.system = "You are a pirate."
+    ctx.session.conversation.system = "You are a pirate."
     dispatch(ctx, "/system")
     assert "You are a pirate." in capsys.readouterr().out
-    assert ctx.client.conversation.system == "You are a pirate."
+    assert ctx.session.conversation.system == "You are a pirate."
 
 
 def test_system_with_argument_confirms(ctx, capsys):
@@ -88,20 +88,20 @@ def test_system_with_argument_confirms(ctx, capsys):
 
 
 def test_system_off_clears_it(ctx, capsys):
-    ctx.client.conversation.system = "You are a pirate."
+    ctx.session.conversation.system = "You are a pirate."
     dispatch(ctx, "/system off")
-    assert ctx.client.conversation.system == ""
+    assert ctx.session.conversation.system == ""
     assert "System prompt cleared." in capsys.readouterr().out
 
 
 def test_system_prompt_may_contain_off(ctx):
     dispatch(ctx, "/system switch the lights off")
-    assert ctx.client.conversation.system == "switch the lights off"
+    assert ctx.session.conversation.system == "switch the lights off"
 
 
 def test_multiline_argument(ctx):
     dispatch(ctx, "/system\nline one\n  line two")
-    assert ctx.client.conversation.system == "line one\n  line two"
+    assert ctx.session.conversation.system == "line one\n  line two"
 
 
 def test_bare_slash_is_unknown_command(ctx, capsys):
@@ -116,8 +116,8 @@ def test_cost_without_requests(ctx, capsys):
 
 def test_cost_shows_tokens_and_price(ctx, capsys):
     # fake-model: $1 per 1M input, $2 per 1M output
-    ctx.client.queue(Reply(input_tokens=16_820, output_tokens=1_000))
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue(Reply(input_tokens=16_820, output_tokens=1_000))
+    chat(ctx.session, "hi")
     dispatch(ctx, "/cost")
     out = capsys.readouterr().out
     assert "Session cost (1 requests)" in out
@@ -129,8 +129,8 @@ def test_cost_shows_tokens_and_price(ctx, capsys):
 
 def test_cost_marks_unpriced_models(ctx, capsys):
     dispatch(ctx, "/model unpriced-model")
-    ctx.client.queue(Reply(input_tokens=10, output_tokens=1))
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue(Reply(input_tokens=10, output_tokens=1))
+    chat(ctx.session, "hi")
     dispatch(ctx, "/cost")
     out = capsys.readouterr().out
     assert "unpriced-model" in out
@@ -139,11 +139,11 @@ def test_cost_marks_unpriced_models(ctx, capsys):
 
 
 def test_cost_mixed_priced_and_unpriced(ctx, capsys):
-    ctx.client.queue(Reply(input_tokens=1_000_000, output_tokens=0))
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue(Reply(input_tokens=1_000_000, output_tokens=0))
+    chat(ctx.session, "hi")
     dispatch(ctx, "/model unpriced-model")
-    ctx.client.queue(Reply(input_tokens=10, output_tokens=1))
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue(Reply(input_tokens=10, output_tokens=1))
+    chat(ctx.session, "hi")
     dispatch(ctx, "/cost")
     out = capsys.readouterr().out
     assert "$1.0000*" in out
@@ -151,8 +151,8 @@ def test_cost_mixed_priced_and_unpriced(ctx, capsys):
 
 
 def test_cost_shows_cache_line_when_cache_was_used(ctx, capsys):
-    ctx.client.queue(Reply(input_tokens=10, output_tokens=1, cache_read=1_000_000, cache_write=0))
-    chat(ctx.client, "hi")
+    ctx.session.provider.queue(Reply(input_tokens=10, output_tokens=1, cache_read=1_000_000, cache_write=0))
+    chat(ctx.session, "hi")
     dispatch(ctx, "/cost")
     out = capsys.readouterr().out
     assert "cache_write: 0 tokens" in out
@@ -168,13 +168,13 @@ def test_temperature_without_argument_shows_default(ctx, capsys):
 
 def test_temperature_sets_value(ctx, capsys):
     assert dispatch(ctx, "/temperature 0.3") is True
-    assert ctx.client.temperature == 0.3
+    assert ctx.session.temperature == 0.3
     assert "Temperature set to 0.3." in capsys.readouterr().out
 
 
 def test_temperature_zero_is_kept(ctx, capsys):
     dispatch(ctx, "/temperature 0")
-    assert ctx.client.temperature == 0.0
+    assert ctx.session.temperature == 0.0
     dispatch(ctx, "/temperature")
     assert "Temperature: 0.0" in capsys.readouterr().out
 
@@ -186,21 +186,21 @@ def test_temperature_zero_is_kept(ctx, capsys):
     ("abc", "Usage: /temperature"),
 ])
 def test_temperature_invalid_value_keeps_old_one(ctx, capsys, arg, message):
-    ctx.client.temperature = 0.7
+    ctx.session.temperature = 0.7
     assert dispatch(ctx, f"/temperature {arg}") is True
-    assert ctx.client.temperature == 0.7
+    assert ctx.session.temperature == 0.7
     assert message in capsys.readouterr().out
 
 
 def test_temperature_off_resets_to_default(ctx, capsys):
-    ctx.client.temperature = 0.7
+    ctx.session.temperature = 0.7
     dispatch(ctx, "/temperature off")
-    assert ctx.client.temperature is None
+    assert ctx.session.temperature is None
     assert "reset to the default" in capsys.readouterr().out
 
 
-def test_temperature_refused_when_client_does_not_support_it(ctx, capsys):
-    ctx.client.supports_temperature = False
+def test_temperature_refused_when_provider_does_not_support_it(ctx, capsys):
+    ctx.session.provider.supports_temperature = False
     dispatch(ctx, "/temperature 0.5")
-    assert ctx.client.temperature is None
+    assert ctx.session.temperature is None
     assert "doesn't support temperature" in capsys.readouterr().out
