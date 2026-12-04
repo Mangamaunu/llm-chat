@@ -1,8 +1,9 @@
 # llm-chat
 
 A terminal chat app for large language models. It streams replies as they are
-generated, keeps the conversation history, retries temporary API errors, trims
-old messages when the history gets too long, and shows token usage and cost.
+generated, keeps the conversation history, lets the model call tools (a clock
+and a calculator), retries temporary API errors, trims old messages when the
+history gets too long, and shows token usage and cost.
 
 ```
 $ llm-chat --provider openai
@@ -81,6 +82,14 @@ llm-chat --provider openai
 llm-chat --provider openai --model qwen3:8b
 ```
 
+The model needs tool support, because the app gives it [tools](#tools) by
+default. `llama3.2` and `qwen3:8b` support them; models that don't, such as
+`llama3:8b`, need `--no-tools`:
+
+```bash
+llm-chat --provider openai --model llama3:8b --no-tools
+```
+
 ### OpenAI API
 
 ```bash
@@ -98,6 +107,8 @@ llm-chat --provider openai --model gpt-5.4-mini
 | `--max-tokens N` | Maximum length of a reply in tokens (default: 4096) |
 | `--max-history-tokens N` | Trim old messages when the history exceeds N tokens (default: no limit) |
 | `--temperature T` | Sampling temperature from 0 to 2 (default: the server's own). `openai` provider only, see [Temperature](#temperature) |
+| `--no-tools` | Don't give the model tools, for models without tool support. See [Tools](#tools) |
+| `--max-tool-rounds N` | Most times one reply may send tool results back to the model (default: 10) |
 | `-h`, `--help` | Show help |
 
 ## Chat commands
@@ -117,6 +128,7 @@ Type these instead of a message:
 | `/temperature off` | Go back to the server's default temperature |
 | `/reset` | Clear the conversation history (the system prompt is kept) |
 | `/cost` | Show token usage and cost for this session, per model |
+| `/tools` | Show the tools the model can use |
 | `/exit`, `/quit`, `/q` | Quit (Ctrl+D also works) |
 
 ## Typing messages
@@ -155,21 +167,56 @@ goes on. A reply with no text is not saved, and the app prints `[empty reply]`.
 
 ### Tools
 
-`ChatSession` can give the model tools (`core/tools.py`): each `Tool` has a
-`ToolSpec` (name, description, JSON Schema of the arguments) and a Python
-function. When the model calls tools, the session runs them, sends the results
-back and asks the model again, until it answers without calling a tool. One turn
-may send tool results back at most 10 times (`max_tool_rounds`); after that the
-turn fails with `[error: the model was still calling tools after 10 rounds]`.
+The model gets two tools and decides itself when to call them:
 
-- A tool that raises, an unknown tool name or wrong arguments don't stop the
-  turn: the error goes back to the model as the tool's result, so it can try again.
-- Each call is shown on stderr, for example `[tool: add({"a": 2, "b": 3})]`, and
-  a failed one as `[tool error: ...]`.
-- Each request of the turn gets its own usage line, and each is counted in `/cost`.
+| Tool | What it does |
+|---|---|
+| `get_current_time(timezone)` | The current date and time in an IANA time zone such as `Europe/Moscow`, `Asia/Tokyo` or `UTC` (case doesn't matter), for example `2026-12-04T15:30:00+03:00 (Friday, MSK)` |
+| `calculate(expression)` | Evaluates an arithmetic expression exactly: `+ - * / // % **`, parentheses, `sqrt(x)`, `abs(x)`, `round(x, n)`, `pi` and `e` |
+
+```
+What time is it in Tokyo?
+[tool: get_current_time({"timezone": "Asia/Tokyo"})]
+It's 21:30 on Friday in Tokyo.
+```
+
+A reply with tool calls takes several requests, and each gets its own usage line.
+
+When the model calls a tool, the app runs it, sends the result back and asks the
+model again, until it answers without calling a tool. One reply may send tool
+results back at most 10 times (`--max-tool-rounds N`); after that the reply
+fails with `[error: the model was still calling tools after 10 rounds]` and is
+removed from the history.
+
+- A tool that fails, an unknown tool name or wrong arguments don't stop the
+  reply: the error goes back to the model as the tool's result, so it can try
+  again. For example, `2^10` gets "use ** instead", and the model usually
+  corrects itself.
+- Each call is shown on stderr, for example `[tool: calculate({"expression": "2**10"})]`,
+  and a failed one as `[tool error: ...]`.
+- Each request of the reply gets its own usage line, and each is counted in `/cost`.
 - History trimming drops whole turns, so a tool call is never separated from its result.
+- `/tools` lists the tools the model has.
 
-The CLI doesn't register any tools yet; pass them to `ChatSession(tools=[...])`.
+**Models without tool support.** Ollama rejects a request with tools for such a
+model (for example `llama3:8b`); the app then suggests starting with
+`--no-tools`, which turns the tools off.
+
+**The calculator is safe to give to a model.** It never uses `eval`: the
+expression is parsed with `ast` and evaluated by the app's own code, which
+allows only numbers, the operators, the three functions and the two constants
+above. Anything else, such as names, attributes (`().__class__`) or
+`__import__("os")`, is refused. Work is limited too: input over 200 characters
+is refused before parsing, and results over 1000 digits (`9**9**9**9`,
+`round(5, -10**9)`) are refused before they are computed.
+
+The time zone database comes with macOS and Linux; on Windows the app installs
+the `tzdata` package for it.
+
+To add a tool, write a `Tool` (`core/tools.py`): a `ToolSpec` (name,
+description, JSON Schema of the arguments) and a Python function that gets the
+arguments as keyword arguments. Put it in `tools/` and add it to `BUILTIN_TOOLS`
+in `tools/__init__.py`.
 
 ### Reply length
 
@@ -321,6 +368,9 @@ src/llm_chat/
     error.py              SDK-independent error types
     retry.py              retry decisions and backoff delays
     usage.py              token usage, loading prices, cost calculation
+  tools/                  the tools the CLI gives the model
+    calculator.py         calculate: arithmetic without eval
+    clock.py              get_current_time
   providers/              one Provider per API SDK
     anthropic_provider.py Anthropic SDK
     openai_provider.py    OpenAI SDK (also Ollama)
@@ -340,6 +390,9 @@ provider sends one request and turns the API's stream into events:
 
 It knows nothing about the history, retries, costs or tools being run: that is
 `ChatSession`'s job, which works the same with every provider.
+
+`core/` doesn't know which tools exist either: it runs any `Tool` it is given.
+Only `cli.py` chooses the tools, from `tools/`.
 
 `core/` doesn't import anything from `providers/` or `cli.py`, so the chat logic
 can be reused without the terminal or a particular SDK. It prints nothing and
@@ -379,7 +432,9 @@ token counts before the text (like Anthropic) or after it (like OpenAI,
 `session.provider.sleeps`. It counts tokens like a real API, about
 `chars_per_token` characters per token (4 by default; 1.5 imitates Russian
 text). The trimming rules are tested on `Conversation` directly
-(`tests/test_conversation.py`), without a session. The real providers are tested
+(`tests/test_conversation.py`), without a session. The tools are tested on
+their own: `tests/test_calculator.py` includes the attacks and the inputs that
+would hang a naive calculator, and `tests/test_clock.py` uses a fixed clock. The real providers are tested
 with a stub in place of the SDK (`tests/test_provider_streaming.py`).
 
 GitHub Actions runs the tests on every push and pull request, on Python 3.12

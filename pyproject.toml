@@ -16,6 +16,8 @@ dependencies = [
     # Imported directly to catch network errors in the Anthropic stream.
     # It comes with both SDKs; listed so the dependency is explicit.
     "httpx2>=2.12,<3",
+    # Windows has no system time zone database; zoneinfo uses this package there.
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
