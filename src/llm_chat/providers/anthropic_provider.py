@@ -3,7 +3,7 @@ from anthropic import Anthropic, APIError, APIStatusError, APIConnectionError
 
 from ..core.error import LLMError, ConnectionFailed, RateLimited, BadRequest, Overloaded, ServerError, retry_after
 from ..core.provider import (
-    ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments, ContentBlock, TextBlock,
+    ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_tool_call, ContentBlock, TextBlock,
     ToolResult,
 )
 
@@ -72,7 +72,7 @@ def _events(stream):
                 tool_blocks[event.index][2].append(event.delta.partial_json)
         elif event.type == "content_block_stop" and event.index in tool_blocks:
             call_id, name, parts = tool_blocks.pop(event.index)
-            yield ToolCall(call_id, name, decode_arguments(name, "".join(parts)))
+            yield decode_tool_call(call_id, name, "".join(parts))
 
 
 def _message(message: Message) -> dict:

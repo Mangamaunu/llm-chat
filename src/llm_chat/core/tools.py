@@ -16,10 +16,17 @@ class Tool:
 
 
 def run_tool(tools: dict[str, Tool], call: ToolCall) -> ToolResult:
-    """Run one call. Failures go back to the model as an error result, so it can correct itself."""
+    """Run one call. Failures go back to the model as an error result, so it can correct itself.
+
+    A call whose arguments couldn't be decoded isn't run: the model gets back what it sent.
+    """
     tool = tools.get(call.name)
     if tool is None:
         return ToolResult(call.id, f"unknown tool '{call.name}'", is_error=True)
+    if call.arguments_error is not None:
+        return ToolResult(
+            call.id, f"the arguments are invalid JSON: {call.arguments_error}. You sent: {call.raw_arguments}",
+            is_error=True)
     try:
         output = tool.run(**call.arguments)
     except Exception as ex:

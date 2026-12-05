@@ -4,18 +4,20 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from .error import BadRequest
-
 
 @dataclass(frozen=True)
 class ToolCall:
     """The model asks to run a tool.
 
     id links the call to its ToolResult; arguments is the decoded JSON object.
+    When the arguments the model sent couldn't be decoded, arguments is empty, raw_arguments
+    is the text the model sent and arguments_error says what is wrong with it.
     """
     id: str
     name: str
     arguments: dict
+    raw_arguments: str | None = None
+    arguments_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,12 +154,16 @@ class Provider(Protocol):
         ...
 
 
-def decode_arguments(tool: str, raw: str) -> dict:
-    """The tool arguments the model streamed as JSON text; an empty text means no arguments."""
+def decode_tool_call(call_id: str, name: str, raw: str) -> ToolCall:
+    """A tool call with the arguments the model streamed as JSON text; an empty text means no arguments.
+
+    Arguments that can't be decoded don't fail the request: the call is marked, and ChatSession
+    tells the model about it.
+    """
     try:
         arguments = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError as ex:
-        raise BadRequest(f"the model sent invalid JSON arguments for tool '{tool}': {ex}") from ex
+        return ToolCall(call_id, name, {}, raw_arguments=raw, arguments_error=str(ex))
     if not isinstance(arguments, dict):
-        raise BadRequest(f"the model sent arguments for tool '{tool}' that are not a JSON object")
-    return arguments
+        return ToolCall(call_id, name, {}, raw_arguments=raw, arguments_error="not a JSON object")
+    return ToolCall(call_id, name, arguments)

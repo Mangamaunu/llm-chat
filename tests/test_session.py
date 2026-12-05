@@ -501,6 +501,15 @@ def test_wrong_arguments_are_reported_to_the_model():
     assert result.is_error and result.content.startswith("TypeError")
 
 
+def test_invalid_json_arguments_are_reported_to_the_model():
+    bad = ToolCall("c", "add", {}, raw_arguments='{"a": 2,', arguments_error="Expecting property name")
+    session = make_session(tool_reply(bad), tool_reply(CALL), "It is 5.", tools=[ADD])
+    assert chat(session, "2+3?") == "It is 5."
+    result = session.provider.requests[1].messages[-1].tool_results[0]
+    assert result == ToolResult(
+        "c", 'the arguments are invalid JSON: Expecting property name. You sent: {"a": 2,', is_error=True)
+
+
 def test_each_request_of_a_tool_turn_is_recorded():
     session = make_session(
         tool_reply(CALL, input_tokens=10, output_tokens=5),
