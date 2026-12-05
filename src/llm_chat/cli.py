@@ -206,11 +206,12 @@ def run_turn(session: ChatSession, line: str) -> None:
                             first = time.perf_counter()   # first visible text
                     print(text, end="", flush=True)
                     line_open = not text.endswith("\n")
-                case ToolCall(name=name, arguments=arguments):
+                case ToolCall(name=name, arguments=arguments, raw_arguments=raw):
                     if line_open:
                         print()
                         line_open = False
-                    print(f"[tool: {name}({json.dumps(arguments, ensure_ascii=False)})]", file=sys.stderr, flush=True)
+                    shown = raw if raw is not None else json.dumps(arguments, ensure_ascii=False)
+                    print(f"[tool: {name}({shown})]", file=sys.stderr, flush=True)
                 case ToolResult(is_error=True, content=content):
                     print(f"[tool error: {content}]", file=sys.stderr, flush=True)
         end = time.perf_counter()

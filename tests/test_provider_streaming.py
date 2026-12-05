@@ -431,11 +431,12 @@ def test_anthropic_tool_call_without_arguments():
     assert events == [ToolCall("c", "now", {})]
 
 
-def test_anthropic_invalid_tool_arguments_are_a_bad_request():
+def test_anthropic_invalid_tool_arguments_are_marked_on_the_call():
     provider = AnthropicProvider(api_key="test")
-    with pytest.raises(BadRequest, match="invalid JSON arguments for tool 'add'"):
-        stream(provider, StubCreate(tool_use_start(0, "c", "add"), json_delta(0, '{"a":'),
-                                    NS(type="content_block_stop", index=0)))
+    [call] = stream(provider, StubCreate(tool_use_start(0, "c", "add"), json_delta(0, '{"a":'),
+                                         NS(type="content_block_stop", index=0)))
+    assert (call.id, call.name, call.arguments, call.raw_arguments) == ("c", "add", {}, '{"a":')
+    assert call.arguments_error.startswith("Expecting value")
 
 
 def test_anthropic_sends_tools_and_tool_turns():
@@ -557,7 +558,17 @@ def test_openai_sends_tool_results_before_the_text_of_the_same_message():
     ]
 
 
-def test_openai_arguments_that_are_not_an_object_are_a_bad_request():
+def test_openai_arguments_that_are_not_an_object_are_marked_on_the_call():
     provider = OpenAiProvider(base_url="http://localhost:11434/v1/", api_key="test")
-    with pytest.raises(BadRequest, match="not a JSON object"):
-        stream(provider, StubCreate(tool_chunk(0, "c", "add", "[1, 2]", finish_reason="tool_calls")))
+    events = stream(provider, StubCreate(tool_chunk(0, "c", "add", "[1, 2]", finish_reason="tool_calls")))
+    assert events[0] == ToolCall("c", "add", {}, raw_arguments="[1, 2]", arguments_error="not a JSON object")
+
+
+def test_openai_sends_an_undecodable_call_back_with_empty_arguments():
+    """Ollama rejects a request whose tool call arguments aren't valid JSON."""
+    provider = OpenAiProvider(base_url="http://localhost:11434/v1/", api_key="test")
+    stub = StubCreate()
+    bad = ToolCall("c", "add", {}, raw_arguments='{"a":', arguments_error="Expecting value")
+    stream(provider, stub, request([Message.user("q"), Message.assistant("", (bad,)),
+                                    Message.from_tool_results((ToolResult("c", "invalid", is_error=True),))]))
+    assert stub.calls[0]["messages"][1]["tool_calls"][0]["function"]["arguments"] == "{}"

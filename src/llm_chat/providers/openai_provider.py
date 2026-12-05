@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from openai import OpenAI, APIError, APIConnectionError, RateLimitError, APIStatusError
 
 from ..core.error import LLMError, ConnectionFailed, RateLimited, BadRequest, ServerError, retry_after
-from ..core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_arguments, \
+from ..core.provider import ChatRequest, Message, Stop, TextDelta, ToolCall, ToolSpec, Usage, decode_tool_call, \
     ToolResult
 
 _FINISH_REASONS = {
@@ -83,8 +83,7 @@ def _tool_calls(calls: dict[int, dict]):
     """The collected tool calls, in order; empties `calls`. Some servers send no call id, so one is made up."""
     for index in sorted(calls):
         call = calls[index]
-        yield ToolCall(call["id"] or f"call_{index}", call["name"],
-                       decode_arguments(call["name"], "".join(call["arguments"])))
+        yield decode_tool_call(call["id"] or f"call_{index}", call["name"], "".join(call["arguments"]))
     calls.clear()
 
 
